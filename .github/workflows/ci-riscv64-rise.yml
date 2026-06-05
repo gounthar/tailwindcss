@@ -1,0 +1,102 @@
+name: riscv64 validation (fork only)
+
+# Fork-only validation for the riscv64 binding. Not part of the upstream PR.
+# - cross: runs the exact upstream release.yml recipe on ubuntu-latest
+#   (gcc-riscv64-linux-gnu cross-compile) and checks the artifact is RISC-V.
+# - native-rise: builds and smoke-tests natively on the RISE riscv64 runner.
+
+on:
+  push:
+    branches: [riscv64-rise-ci]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 24
+  PNPM_VERSION: '9.6.0'
+  OXIDE_LOCATION: ./crates/node
+
+jobs:
+  cross:
+    name: cross-compile riscv64 (ubuntu-latest, upstream recipe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install gcc-riscv64-linux-gnu
+        run: |
+          sudo apt-get update
+          sudo apt-get install gcc-riscv64-linux-gnu g++-riscv64-linux-gnu -y
+      - name: Setup rust target
+        run: rustup target add riscv64gc-unknown-linux-gnu
+      - name: Install dependencies
+        run: pnpm install --ignore-scripts --frozen-lockfile --filter='!./playgrounds/*'
+      - name: Build release (cross)
+        run: pnpm run --filter ${{ env.OXIDE_LOCATION }} build:platform --target=riscv64gc-unknown-linux-gnu
+        env:
+          CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER: riscv64-linux-gnu-gcc
+          CC_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-gcc
+          CXX_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-g++
+      - name: Verify artifact is RISC-V
+        run: |
+          set -e
+          NODEFILE=$(ls crates/node/*.node | head -1)
+          file "$NODEFILE"
+          file "$NODEFILE" | grep -q "UCB RISC-V" && echo "CROSS_ELF_OK: $NODEFILE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oxide-riscv64-cross
+          path: crates/node/*.node
+
+  native-rise:
+    name: native build + smoke (RISE riscv64 runner)
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Node.js (riscv64 unofficial build)
+        run: |
+          set -e
+          NODE_VER=v20.19.0
+          curl -fsSL -o /tmp/node.tar.xz "https://unofficial-builds.nodejs.org/download/release/${NODE_VER}/node-${NODE_VER}-linux-riscv64.tar.xz"
+          mkdir -p "$HOME/node"
+          tar -xJf /tmp/node.tar.xz -C "$HOME/node" --strip-components=1
+          echo "$HOME/node/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/node/bin:$PATH"
+          node --version
+          npm --version
+      - name: Install pnpm
+        run: |
+          export PATH="$HOME/node/bin:$PATH"
+          npm install -g pnpm@${{ env.PNPM_VERSION }}
+          pnpm --version
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Install dependencies
+        run: |
+          export PATH="$HOME/node/bin:$HOME/.cargo/bin:$PATH"
+          pnpm install --ignore-scripts --frozen-lockfile --filter='!./playgrounds/*'
+      - name: Build release (native riscv64)
+        run: |
+          export PATH="$HOME/node/bin:$HOME/.cargo/bin:$PATH"
+          pnpm run --filter ${{ env.OXIDE_LOCATION }} build:platform
+      - name: Verify artifact and smoke test
+        run: |
+          export PATH="$HOME/node/bin:$HOME/.cargo/bin:$PATH"
+          set -e
+          NODEFILE=$(ls crates/node/*.node | head -1)
+          file "$NODEFILE"
+          node -e "const a=require('./$NODEFILE'); const ks=Object.keys(a); if(ks.length===0){process.exit(1);} console.log('RISE_SMOKE_OK exports:', ks.join(','));"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oxide-riscv64-native
+          path: crates/node/*.node
