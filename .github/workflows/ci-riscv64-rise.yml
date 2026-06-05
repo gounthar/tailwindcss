@@ -74,11 +74,15 @@ jobs:
           npm --version
       - name: Install pnpm
         run: |
-          # pnpm 9.6.0 (upstream PNPM_VERSION) hits ERR_PNPM_ERR_INVALID_ARG_VALUE
-          # during linking on riscv64; 10.x fixes it. Native validation only;
-          # the upstream PR cross-compiles and never runs pnpm on riscv64.
+          # pnpm 9.6.0 (the repo's packageManager field) hits
+          # ERR_PNPM_ERR_INVALID_ARG_VALUE during linking on riscv64. Install
+          # 10.x and disable pnpm's auto-switch to the pinned 9.6.0, otherwise
+          # `manage-package-manager-versions` re-fetches the broken 9.6.0.
+          # Native validation only; the upstream PR cross-compiles and never
+          # runs pnpm on riscv64.
           export PATH="$HOME/node/bin:$PATH"
           npm install -g pnpm@10.22.0
+          echo "manage-package-manager-versions=false" >> "$HOME/.npmrc"
           pnpm --version
       - name: Install Rust
         run: |
